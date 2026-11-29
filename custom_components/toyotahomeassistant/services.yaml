@@ -1,0 +1,16 @@
+ophalen:
+  name: Nu ophalen
+  description: Haal direct alle gegevens en nieuwe ritten op bij Toyota.
+get_trip_route:
+  name: Route van een rit
+  description: Routepunten van een opgeslagen rit (leeg als de auto geen route levert).
+  fields:
+    trip_id:
+      name: Rit-id
+      required: true
+      selector:
+        text:
+    device_id:
+      name: Apparaat (genegeerd, voor compatibiliteit)
+      selector:
+        device:

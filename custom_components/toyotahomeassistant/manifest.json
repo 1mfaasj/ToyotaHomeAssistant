@@ -1,0 +1,21 @@
+{
+  "domain": "toyotahomeassistant",
+  "name": "ToyotaHomeAssistant",
+  "after_dependencies": [
+    "http",
+    "recorder"
+  ],
+  "codeowners": [
+    "@1mfaasj"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/1mfaasj/ToyotaHomeAssistant",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/1mfaasj/ToyotaHomeAssistant/issues",
+  "requirements": [
+    "pytoyoda==5.2.9"
+  ],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

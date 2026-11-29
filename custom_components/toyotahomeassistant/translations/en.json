@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Toyota (eigen)",
+        "description": "Laat e-mail en wachtwoord leeg om de gegevens van de bestaande Toyota-integratie over te nemen.",
+        "data": {"email": "E-mail", "password": "Wachtwoord"}
+      }
+    },
+    "error": {"invalid_auth": "Inloggen mislukt", "no_credentials": "Geen gegevens ingevuld en geen bestaande Toyota-integratie gevonden", "cannot_connect": "Geen verbinding met Toyota"},
+    "abort": {"already_configured": "Al ingesteld"}
+  }
+}
