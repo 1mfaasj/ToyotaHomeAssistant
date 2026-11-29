@@ -44,3 +44,11 @@ def test_card_trip_vorm_oude_integratie() -> None:
     assert c["start_ts"] == "2026-11-29T08:00:00Z" and c["start"] == {"lat": 52.0, "lon": 5.0}
     assert c["stats"]["distance_m"] == 10000 and c["scores"]["global"] == 90
     assert c["route_point_count"] == 0
+
+
+def test_apparaatnaam() -> None:
+    from custom_components.toyotahomeassistant.entity import apparaatnaam
+
+    assert apparaatnaam({"vin": "X1", "nickName": "X1", "carlineName": "Corolla HB/TS"}) == "Corolla"
+    assert apparaatnaam({"vin": "X1", "nickName": "Zwarte", "carlineName": "Corolla HB/TS"}) == "Zwarte"
+    assert apparaatnaam({}) == "Toyota"
