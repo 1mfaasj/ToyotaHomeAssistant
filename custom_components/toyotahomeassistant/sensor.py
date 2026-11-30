@@ -16,6 +16,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
 
 from . import aggregate, card_trip, parse_ts
+from .afgeleid import accugarantie, onderhoud
 from .const import RECENT_TRIPS
 from .entity import ToyotaEntiteit
 
@@ -125,6 +126,9 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:  # noqa: A
                        unit="km/h", dc=SensorDeviceClass.SPEED, sc=SensorStateClass.MEASUREMENT))
     for p, naam in (("vandaag", "vandaag"), ("week", "deze week"), ("maand", "deze maand"), ("jaar", "dit jaar")):
         ents.append(RitPeriode(c, p, naam))
+    for p, naam in (("vandaag", "vandaag"), ("week", "deze week"), ("maand", "deze maand")):
+        ents.append(RittenAantal(c, p, naam))
+    ents += [Onderhoud(c), Accugarantie(c), Tankbeurt(c)]
     async_add_entities(ents)
 
 
@@ -341,3 +345,149 @@ class Logboek(ToyotaEntiteit, SensorEntity):
         return {"eerste_rit": v[0]["start"] if v else None, "laatste_rit": v[-1]["start"] if v else None,
                 "totaal": aggregate(v),
                 "laatst_ritten_opgehaald": self.d["t"].get("trips")}
+
+
+def _periode_ritten(c, periode: str) -> tuple[date, list[dict]]:  # noqa: ANN001
+    p = {"vandaag": "day", "week": "week", "maand": "month", "jaar": "year"}[periode]
+    van = _begin(p)
+    return van, [v for v in c.views() if (s := _lokaal(v["start"])) and s.date() >= van]
+
+
+class RittenAantal(_Middernacht):
+    """Aantal ritten in de periode (LTS: toyotahomeassistant:ritten, of deze sensor)."""
+
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = "ritten"
+
+    def __init__(self, c, periode: str, naam: str) -> None:  # noqa: ANN001
+        super().__init__(c, "sensor", f"ritten_{periode}", f"Toyota ritten {naam}", "mdi:counter")
+        self.periode = periode
+
+    @property
+    def native_value(self) -> int:
+        return len(_periode_ritten(self.coordinator, self.periode)[1])
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        van, ritten = _periode_ritten(self.coordinator, self.periode)
+        a = aggregate(ritten)
+        attrs: dict[str, Any] = {"vanaf": van.isoformat(), "km": a["km"],
+                                 "km_per_rit": round(a["km"] / a["ritten"], 1) if a["ritten"] else None,
+                                 "rijtijd_min": a["duur_min"]}
+        if self.periode != "vandaag":
+            dagen = (dt_util.now().date() - van).days + 1
+            attrs["ritten_per_dag"] = round(a["ritten"] / dagen, 1)
+            per: dict[str, int] = {}
+            for v in ritten:
+                k = f"{_lokaal(v['start']).date()}"
+                per[k] = per.get(k, 0) + 1
+            attrs["per_dag"] = per
+        return attrs
+
+
+def _iso(x: Any) -> Any:
+    return x.isoformat() if isinstance(x, date) else x
+
+
+class Onderhoud(_Middernacht):
+    """Volgende beurt (tijd of km, wat eerst komt) + historie met intervallen."""
+
+    _attr_device_class = SensorDeviceClass.DATE
+
+    def __init__(self, c) -> None:  # noqa: ANN001
+        super().__init__(c, "sensor", "volgende_onderhoud", "Toyota volgende onderhoud", "mdi:wrench-clock")
+
+    def _o(self) -> dict | None:
+        c = self.coordinator
+        km = ((self.d.get("telemetry") or {}).get("odometer") or {}).get("value")
+        return onderhoud(self.d.get("service") or [], km, dt_util.now().date(),
+                         c.optie("service_maanden"), c.optie("service_km"))
+
+    @property
+    def native_value(self) -> date | None:
+        o = self._o()
+        return o["volgende"] if o else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        o = self._o()
+        if not o:
+            return {}
+        la = o["laatste"]
+        return {
+            "dagen_te_gaan": o["dagen_te_gaan"], "km_te_gaan": o["km_te_gaan"], "reden": o["reden"],
+            "te_laat": o["te_laat"],
+            "laatste_beurt": la["datum"], "laatste_km": la["km"], "laatste_garage": la["garage"],
+            "km_sinds_laatste": o["km_sinds_laatste"],
+            "km_per_jaar": o["km_per_jaar"], "km_per_jaar_totaal": o["km_per_jaar_totaal"],
+            "interval": o["interval"],
+            # zoals de oude template-sensor: "29-04-2026": "65.913 km · onderhoud · Mengelers"
+            "beurten": {
+                f"{b['datum'][8:10]}-{b['datum'][5:7]}-{b['datum'][:4]}":
+                    (f"{b['km']:,}".replace(",", ".") + " km" if b["km"] is not None else "? km")
+                    + f" · {b['soort']} · {b['garage']}"
+                for b in reversed(o["beurten"])
+            },
+            "historie": list(reversed(o["beurten"])),
+        }
+
+
+class Accugarantie(_Middernacht):
+    """Hybride-accugarantie: verwacht einde (datum of km-grens, wat eerst komt)."""
+
+    _attr_device_class = SensorDeviceClass.DATE
+
+    def __init__(self, c) -> None:  # noqa: ANN001
+        super().__init__(c, "sensor", "accugarantie", "Toyota accugarantie hybride", "mdi:car-battery")
+
+    def _a(self) -> dict | None:
+        km = ((self.d.get("telemetry") or {}).get("odometer") or {}).get("value")
+        return accugarantie(self.d.get("service") or [], km, dt_util.now().date(),
+                            (self.d.get("vehicle") or {}).get("dateOfFirstUse"))
+
+    @property
+    def native_value(self) -> date | None:
+        a = self._a()
+        return a["verwacht_einde"] if a else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        a = self._a()
+        return {k: _iso(v) for k, v in a.items()} if a else {}
+
+
+class Tankbeurt(ToyotaEntiteit, SensorEntity):
+    """Laatste tankbeurt; attribuut historie = laatste 20, alles staat in .storage + LTS."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, c) -> None:  # noqa: ANN001
+        super().__init__(c, "sensor", "laatste_tankbeurt", "Toyota laatste tankbeurt", "mdi:gas-station")
+
+    @property
+    def native_value(self):  # noqa: ANN201
+        b = self.coordinator.tankbeurten()
+        return parse_ts(b[-1]["tijdstip"]) if b else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        alle = self.coordinator.tankbeurten()
+        if not alle:
+            return {"aantal": 0, "historie": [], "tank_liter": self.coordinator.optie("tank_liter")}
+        la = alle[-1]
+        verbruik = [b["verbruik"] for b in alle if b.get("verbruik")]
+        jaar = str(dt_util.now().year)
+        return {
+            **{k: la.get(k) for k in ("datum", "tijd", "van_pct", "naar_pct", "liter", "km_stand",
+                                      "km_sinds_vorige", "dagen_sinds_vorige", "verbruik",
+                                      "verbruik_ritten", "bron")},
+            "latitude_pomp": la.get("lat"), "longitude_pomp": la.get("lon"),
+            "aantal": len(alle),
+            "liter_dit_jaar": round(sum(b.get("liter") or 0 for b in alle if b["datum"].startswith(jaar)), 1),
+            "gem_verbruik": round(sum(verbruik) / len(verbruik), 2) if verbruik else None,
+            "gem_km_per_tank": round(sum(b["km_sinds_vorige"] for b in alle if b.get("km_sinds_vorige"))
+                                     / max(1, len([b for b in alle if b.get("km_sinds_vorige")])))
+            if any(b.get("km_sinds_vorige") for b in alle) else None,
+            "tank_liter": self.coordinator.optie("tank_liter"),
+            "historie": [{k: v for k, v in b.items() if k != "gezien"} for b in reversed(alle[-20:])],
+        }

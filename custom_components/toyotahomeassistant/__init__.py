@@ -8,6 +8,8 @@
   bewaard in .storage/toyotahomeassistant.data (ook na herstart direct beschikbaar).
 - ALLE ritten worden ruw bewaard (logboek) en als long-term statistics
   (extern, toyotahomeassistant:*) geïmporteerd op het uur waarin de rit begon.
+- Tankbeurten (sprong in het brandstofpeil) worden permanent bijgehouden,
+  ook als long-term statistics (getankte liters, verbruik per tankbeurt).
 """
 
 from __future__ import annotations
@@ -30,8 +32,15 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .afgeleid import tank_detecteer, tank_import, tank_overzicht, tank_verfijn
 from .api import ToyotaVerbinding
-from .const import DOMAIN, LOOKBACK_DAGEN, SCAN_MINUTEN, TRIPS_ENDPOINT
+from .const import (
+    DOMAIN,
+    LOOKBACK_DAGEN,
+    OPTIE_STANDAARD,
+    SCAN_MINUTEN,
+    TRIPS_ENDPOINT,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _PYTOYODA = logging.getLogger("pytoyoda")
@@ -197,11 +206,30 @@ class ToyotaCoordinator(DataUpdateCoordinator[dict]):
         self.d.setdefault("maanden", {})
         self.d.setdefault("t", {})
         self.d.setdefault("fouten", {})
+        self.d.setdefault("tank", {})
 
     def _save(self) -> None:
         self.store.async_delay_save(lambda: self.d, 10)
 
     # -- helpers
+    def optie(self, naam: str) -> Any:
+        return self.entry.options.get(naam, OPTIE_STANDAARD[naam])
+
+    def tankbeurten(self) -> list[dict]:
+        return tank_overzicht(self.d["tank"], self.views(), self.optie("tank_liter"))
+
+    def _tank_import(self) -> None:
+        """Eenmalig: historie van de oude template-sensor (packages/toyota.yaml) overnemen."""
+        if self.d["tank"].get("geimporteerd"):
+            return
+        st = self.hass.states.get("sensor.toyota_laatst_getankt")
+        if st is None or not st.attributes.get("historie"):
+            return
+        n = tank_import(self.d["tank"], dict(st.attributes))
+        self.d["tank"]["geimporteerd"] = dt_util.utcnow().isoformat()
+        self._stats_dirty = True
+        _LOGGER.info("Toyota: %d tankbeurt(en) overgenomen uit sensor.toyota_laatst_getankt", n)
+
     @property
     def vin(self) -> str | None:
         return (self.d.get("vehicle") or {}).get("vin")
@@ -305,6 +333,10 @@ class ToyotaCoordinator(DataUpdateCoordinator[dict]):
             except Exception as err:  # noqa: BLE001
                 self._fout(deel, err)
         nieuwe_km = ((self.d.get("telemetry") or {}).get("odometer") or {}).get("value")
+        self._tank_import()
+        if tank_detecteer(self.d["tank"], (self.d.get("telemetry") or {}).get("fuelLevel"), nieuwe_km,
+                          self.views(), dt_util.utcnow(), self.optie("tank_liter")):
+            self._stats_dirty = True
         self.d["rijdt"] = bool(oude_km is not None and nieuwe_km is not None and nieuwe_km > oude_km)
         if self.d["rijdt"] or (oude_km is None and nieuwe_km is not None):
             self.d["km_gewijzigd"] = dt_util.utcnow().isoformat()
@@ -316,6 +348,8 @@ class ToyotaCoordinator(DataUpdateCoordinator[dict]):
             try:
                 nieuw = await self._trips()
                 self._ok("trips")
+                if tank_verfijn(self.d["tank"], self.views(), dt_util.utcnow()):
+                    self._stats_dirty = True
                 gelukt = True
                 if nieuw or forceer or self._verlopen("summary", 60) or recent:
                     try:
@@ -422,6 +456,30 @@ class ToyotaCoordinator(DataUpdateCoordinator[dict]):
                 rows.append({"start": h, "state": round(total, 3), "sum": round(total, 3)})
             async_add_external_statistics(self.hass, meta(sid, naam, unit, uclass, False), rows)
 
+        # Tankbeurten op het uur van de beurt
+        tank: dict[datetime, list[dict]] = defaultdict(list)
+        for b in self.tankbeurten():
+            t = parse_ts(b["tijdstip"])
+            if t is not None:
+                tank[dt_util.as_utc(t).replace(minute=0, second=0, microsecond=0)].append(b)
+        if tank:
+            for sid, naam, fn in (("getankt", "Toyota getankt", lambda b: b.get("liter") or 0),
+                                  ("tankbeurten", "Toyota tankbeurten", lambda b: 1)):
+                total, rows = 0.0, []
+                for h in sorted(tank):
+                    total += sum(fn(b) for b in tank[h])
+                    rows.append({"start": h, "state": round(total, 2), "sum": round(total, 2)})
+                async_add_external_statistics(
+                    self.hass, meta(sid, naam, "L" if sid == "getankt" else None,
+                                    "volume" if sid == "getankt" else None, False), rows)
+            rows = [{"start": h, "mean": v, "min": v, "max": v}
+                    for h in sorted(tank) for v in [next((b.get("verbruik") for b in tank[h]
+                                                          if b.get("verbruik")), None)] if v]
+            if rows:
+                async_add_external_statistics(
+                    self.hass, meta("verbruik_tankbeurt", "Toyota verbruik tussen tankbeurten",
+                                    "L/100km", None, True), rows)
+
 
 # --------------------------------------------------------------------------- setup
 
@@ -437,6 +495,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.runtime_data = coord
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coord
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_opties_gewijzigd))
 
     if not hass.services.has_service(DOMAIN, "ophalen"):
 
@@ -459,6 +518,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, "ophalen", _ophalen)
         hass.services.async_register(DOMAIN, "get_trip_route", _route, supports_response=SupportsResponse.ONLY)
     return True
+
+
+async def _opties_gewijzigd(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

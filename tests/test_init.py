@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -108,3 +110,36 @@ async def test_service_route(hass: HomeAssistant, config_entry: MockConfigEntry,
     res = await hass.services.async_call(DOMAIN, "get_trip_route", {"trip_id": "t1"},
                                          blocking=True, return_response=True)
     assert res["trip_id"] == "t1" and res["route"] == [] and res["start"] == {"lat": 52.0, "lon": 5.0}
+
+
+async def test_nieuwe_sensoren_v11(hass: HomeAssistant, config_entry: MockConfigEntry, nep_api: NepApi,
+                                   freezer: FrozenDateTimeFactory) -> None:
+    freezer.move_to("2026-11-29T12:00:00Z")
+    await _setup(hass, config_entry)
+    assert hass.states.get("sensor.toyota_ritten_vandaag").state == "2"
+    assert hass.states.get("sensor.toyota_ritten_week").attributes["per_dag"] == {"2026-11-29": 2}
+    o = hass.states.get("sensor.toyota_volgende_onderhoud")
+    assert o.state == "2027-04-01" and o.attributes["km_sinds_laatste"] == 1000
+    assert hass.states.get("binary_sensor.toyota_onderhoud_inplannen").state == "off"
+    a = hass.states.get("sensor.toyota_accugarantie")
+    assert a.attributes["km_grens"] == 100000 and a.attributes["geldig"] is True
+    # tanken: peil springt van 55 naar 90
+    coord = config_entry.runtime_data
+    nep_api.km = 10010
+    with patch.object(NepApi, "get", _met_peil(nep_api, 90)):
+        await coord.async_refresh()
+    await hass.async_block_till_done()
+    t = hass.states.get("sensor.toyota_laatste_tankbeurt")
+    assert t.attributes["aantal"] == 1 and t.attributes["van_pct"] == 55 and t.attributes["naar_pct"] == 90
+
+
+def _met_peil(api: NepApi, pct: int):  # noqa: ANN202
+    orig = NepApi.get
+
+    async def get(self, endpoint: str, vin: str | None = None):  # noqa: ANN001, ANN202
+        r = await orig(self, endpoint, vin)
+        if endpoint.startswith("/v3/telemetry"):
+            r["payload"]["fuelLevel"] = pct
+        return r
+
+    return get

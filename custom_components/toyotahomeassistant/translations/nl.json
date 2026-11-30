@@ -4,7 +4,10 @@
       "user": {
         "title": "ToyotaHomeAssistant",
         "description": "Log in met je Toyota-account. Laat beide velden leeg om de gegevens van de community-integratie Toyota over te nemen.",
-        "data": {"email": "E-mail", "password": "Wachtwoord"}
+        "data": {
+          "email": "E-mail",
+          "password": "Wachtwoord"
+        }
       }
     },
     "error": {
@@ -12,6 +15,20 @@
       "no_credentials": "Geen gegevens ingevuld en geen bestaande Toyota-integratie gevonden",
       "cannot_connect": "Geen verbinding met Toyota"
     },
-    "abort": {"already_configured": "Al ingesteld"}
+    "abort": {
+      "already_configured": "Al ingesteld"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Instellingen",
+        "data": {
+          "tank_liter": "Tankinhoud (liter)",
+          "service_maanden": "Onderhoudsinterval (maanden)",
+          "service_km": "Onderhoudsinterval (km)"
+        }
+      }
+    }
   }
 }

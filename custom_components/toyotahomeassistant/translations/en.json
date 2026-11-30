@@ -4,7 +4,10 @@
       "user": {
         "title": "ToyotaHomeAssistant",
         "description": "Log in with your Toyota account. Leave both fields empty to reuse the credentials of the community Toyota integration.",
-        "data": {"email": "Email", "password": "Password"}
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -12,6 +15,20 @@
       "no_credentials": "No credentials entered and no existing Toyota integration found",
       "cannot_connect": "Cannot connect to Toyota"
     },
-    "abort": {"already_configured": "Already configured"}
+    "abort": {
+      "already_configured": "Already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "tank_liter": "Tank capacity (litres)",
+          "service_maanden": "Service interval (months)",
+          "service_km": "Service interval (km)"
+        }
+      }
+    }
   }
 }
