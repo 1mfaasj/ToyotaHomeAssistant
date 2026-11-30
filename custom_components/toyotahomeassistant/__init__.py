@@ -491,7 +491,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady("Oude Toyota-integratie (toyota) is nog actief")
     coord = ToyotaCoordinator(hass, entry)
     await coord.async_load()
-    await coord.async_config_entry_first_refresh()
+    if coord.vin and coord.d.get("telemetry"):
+        # Opgeslagen gegevens: direct starten en op de achtergrond verversen, zodat een
+        # trage of haperende Toyota-server het opstarten van HA niet ophoudt.
+        coord.async_set_updated_data(coord.d)
+        entry.async_create_background_task(hass, coord.async_refresh(), f"{DOMAIN} eerste ophalen")
+    else:
+        await coord.async_config_entry_first_refresh()
     entry.runtime_data = coord
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coord
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
