@@ -130,6 +130,11 @@ def aggregate(views: list[dict]) -> dict:
         w = sum(max(v["km"], 0.01) for v in m)
         return round(sum(v[key] * max(v["km"], 0.01) for v in m) / w, 1) if m else None
 
+    def rit(v: dict | None) -> dict | None:
+        return {"start": v["start"], "km": round(v["km"], 1), "score": v["score"]} if v else None
+
+    beste = max(met, key=lambda v: (v["score"], v["km"]), default=None)
+    slechtste = min(met, key=lambda v: (v["score"], -v["km"]), default=None)
     return {
         "ritten": len(views),
         "km": round(km, 1),
@@ -144,8 +149,10 @@ def aggregate(views: list[dict]) -> dict:
         "optrekken": wavg("optrekken"),
         "remmen": wavg("remmen"),
         "constante_snelheid": wavg("constante_snelheid"),
-        "beste_rit": max((v["score"] for v in met), default=None),
-        "slechtste_rit": min((v["score"] for v in met), default=None),
+        "beste_rit": beste["score"] if beste else None,
+        "slechtste_rit": slechtste["score"] if slechtste else None,
+        "beste_rit_info": rit(beste),  # start (UTC), km, score
+        "slechtste_rit_info": rit(slechtste),
     }
 
 

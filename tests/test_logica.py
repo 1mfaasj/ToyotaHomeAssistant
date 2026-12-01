@@ -32,11 +32,14 @@ def test_aggregate_km_gewogen() -> None:
     assert a["score"] == 75.0  # (90*10 + 70*30) / 40
     assert a["ev_pct_afstand"] == 25.0
     assert a["beste_rit"] == 90 and a["slechtste_rit"] == 70
+    assert a["beste_rit_info"] == {"start": "2026-11-29T08:00:00Z", "km": 10.0, "score": 90}
+    assert a["slechtste_rit_info"]["km"] == 30.0
 
 
 def test_aggregate_leeg() -> None:
     a = aggregate([])
     assert a["ritten"] == 0 and a["score"] is None and a["l_100km"] is None
+    assert a["beste_rit_info"] is None
 
 
 def test_card_trip_vorm_oude_integratie() -> None:
