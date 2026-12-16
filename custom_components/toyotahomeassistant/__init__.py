@@ -528,7 +528,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     return {"trip_id": tid, "route": route, **card_trip(raw)}
             return {"trip_id": tid, "route": []}
 
+        async def _ritten(call: ServiceCall) -> ServiceResponse:
+            van = call.data.get("start")
+            tot = call.data.get("end")
+            van_dt = dt_util.as_utc(van) if isinstance(van, datetime) else parse_ts(van) if van else None
+            tot_dt = dt_util.as_utc(tot) if isinstance(tot, datetime) else parse_ts(tot) if tot else None
+            ritten: list[dict] = []
+            for c in _coords():
+                for raw in c.d["trips"].values():
+                    begin = parse_ts((raw.get("summary") or {}).get("startTs"))
+                    if begin is None or (van_dt and begin < van_dt) or (tot_dt and begin >= tot_dt):
+                        continue
+                    punten = [{"lat": p.get("lat"), "lon": p.get("lon")}
+                              for p in raw.get("route") or []]
+                    if not punten:  # geen route: tussenpunten uit de rijgedrag-meldingen
+                        punten = [{"lat": b.get("lat"), "lon": b.get("lon")}
+                                  for b in sorted(raw.get("behaviours") or [], key=lambda b: b.get("ts") or "")
+                                  if b.get("lat") is not None and b.get("lon") is not None]
+                    ritten.append({**card_trip(raw), "tussenpunten": punten, "_t": begin})
+            ritten.sort(key=lambda r: r.pop("_t"))
+            return {"trips": ritten}
+
         hass.services.async_register(DOMAIN, "ophalen", _ophalen)
+        hass.services.async_register(DOMAIN, "get_trips", _ritten, supports_response=SupportsResponse.ONLY)
         hass.services.async_register(DOMAIN, "get_trip_route", _route, supports_response=SupportsResponse.ONLY)
     return True
 

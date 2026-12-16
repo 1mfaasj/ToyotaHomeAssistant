@@ -112,6 +112,21 @@ async def test_service_route(hass: HomeAssistant, config_entry: MockConfigEntry,
     assert res["trip_id"] == "t1" and res["route"] == [] and res["start"] == {"lat": 52.0, "lon": 5.0}
 
 
+async def test_service_ritten(hass: HomeAssistant, config_entry: MockConfigEntry, nep_api: NepApi,
+                              freezer: FrozenDateTimeFactory) -> None:
+    freezer.move_to("2026-11-29T12:00:00Z")
+    nep_api.trips[0]["behaviours"] = [{"type": "B", "lat": 52.05, "lon": 5.05, "ts": "2026-11-29T08:05:00Z"},
+                                      {"type": "A", "lat": 52.02, "lon": 5.02, "ts": "2026-11-29T08:02:00Z"}]
+    await _setup(hass, config_entry)
+    res = await hass.services.async_call(DOMAIN, "get_trips", {}, blocking=True, return_response=True)
+    assert [r["id"] for r in res["trips"]] == ["t1", "t2"]
+    assert res["trips"][0]["tussenpunten"] == [{"lat": 52.02, "lon": 5.02}, {"lat": 52.05, "lon": 5.05}]
+    res = await hass.services.async_call(DOMAIN, "get_trips",
+                                         {"start": "2026-11-29T08:30:00Z", "end": "2026-11-30T00:00:00Z"},
+                                         blocking=True, return_response=True)
+    assert [r["id"] for r in res["trips"]] == ["t2"]
+
+
 async def test_nieuwe_sensoren_v11(hass: HomeAssistant, config_entry: MockConfigEntry, nep_api: NepApi,
                                    freezer: FrozenDateTimeFactory) -> None:
     freezer.move_to("2026-11-29T12:00:00Z")

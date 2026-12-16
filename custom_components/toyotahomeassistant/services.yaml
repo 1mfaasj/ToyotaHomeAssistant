@@ -14,3 +14,15 @@ get_trip_route:
       name: Apparaat (genegeerd, voor compatibiliteit)
       selector:
         device:
+get_trips:
+  name: Ritten in een periode
+  description: Opgeslagen ritten waarvan de start binnen de periode valt (oud → nieuw), met tussenpunten.
+  fields:
+    start:
+      name: Van
+      selector:
+        datetime:
+    end:
+      name: Tot
+      selector:
+        datetime:
