@@ -13,9 +13,24 @@ from typing import Any
 
 import httpx
 from pytoyoda.controller import Controller
+from pytoyoda.utils.helpers import generate_hmac_sha256
+
+# Sinds 16-12-2026 weigert de Toyota-gateway verzoeken zonder x-osname
+# ("Missing required field: x-osname") en oude app-versies ("2.14.0 is not
+# allowed"). pytoyoda 5.2.9 stuurt beide nog niet; upstream fix in afwachting:
+# https://github.com/pytoyoda/pytoyoda/issues/378 (PR #379).
+APP_VERSIE = "2.26.1"
+OS_NAAM = "Android"
 
 
 class _Controller(Controller):
+    def _prepare_headers(self, *args: Any, **kwargs: Any) -> dict[str, str]:
+        headers = super()._prepare_headers(*args, **kwargs)
+        headers["x-appversion"] = APP_VERSIE
+        headers["x-client-ref"] = generate_hmac_sha256(APP_VERSIE, self._uuid)
+        headers["x-osname"] = OS_NAAM
+        return headers
+
     @asynccontextmanager
     async def _get_http_client(self):  # noqa: ANN202
         ssl_ctx = await self._get_ssl_context()
